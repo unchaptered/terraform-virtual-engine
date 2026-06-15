@@ -33,12 +33,13 @@ func TestExportWritesParsedTerraformResourcesToJSONFile(t *testing.T) {
 		t.Fatalf("resolve fixture path: %v", err)
 	}
 
-	want := terraformmodel.Document{SourcePath: fixtureAbsPath, Resources: []terraformmodel.Resource{{
+	want := terraformmodel.Document{SourcePath: fixtureAbsPath, Region: "ap-northeast-2", Resources: []terraformmodel.Resource{{
 		Address:   "aws_vpc.main",
 		Type:      "aws_vpc",
 		Name:      "main",
 		Provider:  "aws",
 		DependsOn: []string{},
+		Metadata:  map[string]string{"nameTag": "main-vpc"},
 	}}}
 
 	if !reflect.DeepEqual(got, want) {

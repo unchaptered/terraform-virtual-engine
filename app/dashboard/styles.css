@@ -167,6 +167,7 @@ p {
 }
 
 .network-boundary {
+  position: relative;
   background: #fffdf8;
 }
 
@@ -176,18 +177,9 @@ p {
 }
 
 .boundary-header {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.boundary-header span {
-  color: #94a3b8;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
 }
 
 .boundary-header strong {
@@ -197,6 +189,16 @@ p {
   overflow-wrap: anywhere;
 }
 
+.provider-boundary > .boundary-header strong {
+  font-size: 16px;
+}
+
+.boundary-header small {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .network-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
@@ -204,19 +206,28 @@ p {
 }
 
 .subnet-grid {
+  position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 10px;
 }
 
-.contained-resources,
-.shelf-grid {
+.contained-resources {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 8px;
 }
 
+.shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 220px));
+  gap: 8px;
+}
+
 .resource-shelf {
+  position: relative;
+  z-index: 1;
   margin-top: 10px;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
@@ -254,7 +265,23 @@ p {
 }
 
 .topology-resource {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 8px 10px;
+}
+
+.topology-resource span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  border-radius: 999px;
+  padding: 2px 6px;
+  color: #475569;
+  background: #f1f5f9;
+  font-size: 10px;
+  font-weight: 800;
 }
 
 .topology-resource strong,
@@ -289,6 +316,28 @@ p {
   margin: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: 11px;
+}
+
+.connection-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.topology-link {
+  fill: none;
+  stroke: #64748b;
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+  stroke-linecap: round;
+}
+
+.topology-link-endpoint {
+  fill: #ffffff;
+  stroke: #64748b;
+  stroke-width: 2;
 }
 
 .status {

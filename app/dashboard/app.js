@@ -10,6 +10,7 @@ const reloadButton = document.querySelector('#reload-button');
 
 let currentResources = [];
 let focusedAddress = '';
+let currentRegion = '';
 
 async function loadResources() {
   status.textContent = 'Loading resources...';
@@ -25,6 +26,7 @@ async function loadResources() {
 
     const document = await response.json();
     currentResources = Array.isArray(document.resources) ? document.resources : [];
+    currentRegion = document.region || '';
     sourcePath.textContent = sourceLabel(document.sourcePath, metadata.resourcesPath);
     focusedAddress = currentResources[0]?.address ?? '';
     render(currentResources);
@@ -83,6 +85,7 @@ function render(resources) {
 
   topologyRoot.replaceChildren(...topology.providers.map(renderProvider));
   grid.replaceChildren(...resources.map(createResourceCard));
+  requestAnimationFrame(drawTopologyConnections);
   status.textContent = 'Boundary-first view: 리소스를 Provider / Region / Network / Subnet 영역 안에 배치합니다.';
 }
 
@@ -186,7 +189,7 @@ function ensureNetwork(region, address, resource) {
   if (!region.networks.has(address)) {
     region.networks.set(address, {
       id: address,
-      label: resource?.address ?? 'Unassigned Network',
+      label: resource ? boundaryDisplayLabel(resource, 'VPC') : 'Unassigned Network',
       resource,
       subnets: new Map(),
       resources: [],
@@ -199,7 +202,7 @@ function ensureSubnet(network, address, resource) {
   if (!network.subnets.has(address)) {
     network.subnets.set(address, {
       id: address,
-      label: resource?.address ?? 'Unassigned Subnet / Zone',
+      label: resource ? boundaryDisplayLabel(resource, 'Subnet') : 'Unassigned Subnet',
       resource,
       resources: [],
     });
@@ -208,13 +211,13 @@ function ensureSubnet(network, address, resource) {
 }
 
 function renderProvider(provider) {
-  const section = createBoundary('provider-boundary', 'Provider / Cloud', provider.name.toUpperCase());
+  const section = createBoundary('provider-boundary', provider.name.toUpperCase(), 'Provider / Cloud');
   provider.regions.forEach((region) => section.append(renderRegion(region)));
   return section;
 }
 
 function renderRegion(region) {
-  const section = createBoundary('region-boundary', 'Region', region.name);
+  const section = createBoundary('region-boundary', region.name, 'Region');
   const networkWrap = document.createElement('div');
   networkWrap.className = 'network-grid';
   region.networks.forEach((network) => networkWrap.append(renderNetwork(network)));
@@ -230,7 +233,8 @@ function renderRegion(region) {
 }
 
 function renderNetwork(network) {
-  const section = createBoundary('network-boundary', 'Network / VPC', network.label);
+  const section = createBoundary('network-boundary', network.label, 'Network / VPC');
+  section.dataset.networkId = network.id;
 
   const subnetWrap = document.createElement('div');
   subnetWrap.className = 'subnet-grid';
@@ -241,21 +245,148 @@ function renderNetwork(network) {
     section.append(renderResourceShelf('Network-level Resources', network.resources));
   }
 
+  section._topologyConnections = networkConnections(network);
+  section.append(createConnectionOverlay());
+
   return section;
 }
 
 function renderSubnet(subnet) {
-  const section = createBoundary('subnet-boundary', 'Subnet / Zone', subnet.label);
+  const section = createBoundary('subnet-boundary', subnet.label, 'Subnet', subnetInlineMeta(subnet));
+  if (subnet.resource?.address) section.dataset.resourceAddress = subnet.resource.address;
 
   const resources = document.createElement('div');
   resources.className = 'contained-resources';
-  if (subnet.resources.length === 0) {
-    resources.innerHTML = '<p class="empty-note">No child resources</p>';
+  const visibleResources = subnet.resources.filter(isVisibleSubnetResource).sort(compareResources);
+  if (visibleResources.length === 0) {
+    resources.innerHTML = '<p class="empty-note">No workload resources</p>';
   } else {
-    subnet.resources.sort(compareResources).forEach((resource) => resources.append(createTopologyResource(resource)));
+    visibleResources.forEach((resource) => resources.append(createTopologyResource(resource)));
   }
   section.append(resources);
   return section;
+}
+
+function networkConnections(network) {
+  return [...network.subnets.values()]
+    .map((subnet) => {
+      const routeTable = routeTableForSubnet(subnet);
+      const defaultRoute = routeTable?.metadata?.defaultRoute ?? '';
+      const targetAddress = routeTargetAddress(defaultRoute);
+      if (!targetAddress) return null;
+      return {
+        sourceAddress: subnet.resource?.address,
+        targetAddress,
+      };
+    })
+    .filter((connection) => connection?.sourceAddress && connection?.targetAddress);
+}
+
+function createConnectionOverlay() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.classList.add('connection-overlay');
+  svg.setAttribute('aria-hidden', 'true');
+  return svg;
+}
+
+function drawTopologyConnections() {
+  document.querySelectorAll('.network-boundary').forEach((networkElement) => {
+    const svg = networkElement.querySelector(':scope > .connection-overlay');
+    if (!svg) return;
+
+    svg.replaceChildren();
+    const bounds = networkElement.getBoundingClientRect();
+    svg.setAttribute('viewBox', `0 0 ${bounds.width} ${bounds.height}`);
+    svg.setAttribute('width', String(bounds.width));
+    svg.setAttribute('height', String(bounds.height));
+
+    (networkElement._topologyConnections ?? []).forEach((connection) => {
+      const source = elementForResourceAddress(networkElement, connection.sourceAddress);
+      const target = elementForResourceAddress(networkElement, connection.targetAddress);
+      if (!source || !target) return;
+      svg.append(createConnectionPath(bounds, source.getBoundingClientRect(), target.getBoundingClientRect()));
+    });
+  });
+}
+
+function elementForResourceAddress(scope, address) {
+  return [...scope.querySelectorAll('[data-resource-address]')].find((element) => element.dataset.resourceAddress === address) ?? null;
+}
+
+function createConnectionPath(containerRect, sourceRect, targetRect) {
+  const sourcePoint = edgePoint(containerRect, sourceRect, targetRect);
+  const targetPoint = edgePoint(containerRect, targetRect, sourceRect);
+  const midX = (sourcePoint.x + targetPoint.x) / 2;
+  const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', `M ${sourcePoint.x} ${sourcePoint.y} C ${midX} ${sourcePoint.y}, ${midX} ${targetPoint.y}, ${targetPoint.x} ${targetPoint.y}`);
+  path.setAttribute('class', 'topology-link');
+  group.append(path, createEndpointCircle(sourcePoint), createEndpointCircle(targetPoint));
+  return group;
+}
+
+function createEndpointCircle(point) {
+  const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  circle.setAttribute('cx', String(point.x));
+  circle.setAttribute('cy', String(point.y));
+  circle.setAttribute('r', '3');
+  circle.setAttribute('class', 'topology-link-endpoint');
+  return circle;
+}
+
+function edgePoint(containerRect, fromRect, toRect) {
+  const fromCenter = rectCenter(containerRect, fromRect);
+  const toCenter = rectCenter(containerRect, toRect);
+  if (toCenter.y > fromRect.bottom - containerRect.top) {
+    return {
+      x: fromCenter.x,
+      y: fromRect.bottom - containerRect.top,
+    };
+  }
+  if (toCenter.y < fromRect.top - containerRect.top) {
+    return {
+      x: fromCenter.x,
+      y: fromRect.top - containerRect.top,
+    };
+  }
+  return {
+    x: toCenter.x >= fromCenter.x ? fromRect.right - containerRect.left : fromRect.left - containerRect.left,
+    y: fromCenter.y,
+  };
+}
+
+function rectCenter(containerRect, rect) {
+  return {
+    x: rect.left - containerRect.left + rect.width / 2,
+    y: rect.top - containerRect.top + rect.height / 2,
+  };
+}
+
+function routeTargetAddress(route) {
+  return route.split('->')[1]?.trim() ?? '';
+}
+
+function subnetInlineMeta(subnet) {
+  const metadata = subnet.resource?.metadata ?? {};
+  const routeTable = routeTableForSubnet(subnet);
+  const defaultRoute = routeTable?.metadata?.defaultRoute ?? 'none';
+  const tier = subnetTier(metadata, defaultRoute);
+  return [metadata.cidrBlock, metadata.availabilityZone, tier].filter(Boolean).join(' · ');
+}
+
+function routeTableForSubnet(subnet) {
+  return subnet.resources.find((resource) => resource.type === 'aws_route_table') ?? null;
+}
+
+function subnetTier(metadata, defaultRoute) {
+  if (defaultRoute.includes('internet_gateway')) return 'Public';
+  if (defaultRoute.includes('nat_gateway')) return 'Private';
+  if (metadata.mapPublicIpOnLaunch === 'true') return 'Public';
+  return 'Isolated';
+}
+
+function isVisibleSubnetResource(resource) {
+  return !['aws_route_table_association', 'aws_route_table', 'aws_subnet'].includes(resource.type);
 }
 
 function renderResourceShelf(title, resources) {
@@ -269,13 +400,14 @@ function renderResourceShelf(title, resources) {
   return shelf;
 }
 
-function createBoundary(className, kicker, title) {
+function createBoundary(className, title, context, subtitle = '') {
   const section = document.createElement('section');
   section.className = `boundary ${className}`;
+  section.title = context;
   section.innerHTML = `
     <header class="boundary-header">
-      <span>${escapeHtml(kicker)}</span>
       <strong>${escapeHtml(title)}</strong>
+      ${subtitle ? `<small>${escapeHtml(subtitle)}</small>` : ''}
     </header>
   `;
   return section;
@@ -285,13 +417,17 @@ function createTopologyResource(resource, extraClass = '') {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = ['topology-resource', extraClass, resource.address === focusedAddress ? 'is-focused' : ''].filter(Boolean).join(' ');
+  button.dataset.resourceAddress = resource.address;
   button.title = `${resource.address} (${resource.type})`;
   button.addEventListener('click', () => {
     focusedAddress = resource.address;
     render(currentResources);
   });
 
-  button.innerHTML = `<strong>${escapeHtml(resource.address)}</strong>`;
+  button.innerHTML = `
+    <span>${escapeHtml(resourceIconLabel(resource))}</span>
+    <strong>${escapeHtml(displayName(resource))}</strong>
+  `;
   return button;
 }
 
@@ -305,10 +441,29 @@ function createResourceCard(resource) {
   });
 
   card.innerHTML = `
-    <h3>${escapeHtml(resource.address)}</h3>
+    <h3>${escapeHtml(displayName(resource))}</h3>
     <p class="meta">${escapeHtml(resource.type || '-')}</p>
   `;
   return card;
+}
+
+function boundaryDisplayLabel(resource, concept) {
+  return `${concept} "${displayName(resource)}"`;
+}
+
+function displayName(resource) {
+  if (!resource) return '';
+  return resource.metadata?.nameTag || resource.name || resource.id || resource.address;
+}
+
+function resourceIconLabel(resource) {
+  const type = resource.type || '';
+  if (type.includes('internet_gateway')) return 'IGW';
+  if (type.includes('nat_gateway')) return 'NAT';
+  if (type.includes('eip')) return 'EIP';
+  if (type.includes('load_balancer') || type.includes('_lb')) return 'LB';
+  if (type.includes('instance')) return 'EC2';
+  return 'RES';
 }
 
 function findRelatedAddress(resource, byAddress, predicate) {
@@ -362,7 +517,7 @@ function isSubnetResource(resource) {
 }
 
 function inferRegion() {
-  return 'Region: inferred / default';
+  return currentRegion || 'Region: inferred / default';
 }
 
 function containsAny(value, needles) {
@@ -405,4 +560,5 @@ function escapeHtml(value) {
 }
 
 reloadButton.addEventListener('click', loadResources);
+window.addEventListener('resize', drawTopologyConnections);
 loadResources();

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	terraformmodel "github.com/unchaptered/terraform-virtual-engine/pkg/terraform"
@@ -12,7 +13,8 @@ import (
 func TestExportWritesParsedTerraformResourcesToJSONFile(t *testing.T) {
 	outPath := filepath.Join(t.TempDir(), "resources.json")
 
-	if err := Export(filepath.Join("..", "..", "test", "terraform", "aws-vpc-basic"), outPath); err != nil {
+	fixturePath := filepath.Join("..", "..", "test", "terraform", "aws-vpc-basic")
+	if err := Export(fixturePath, outPath); err != nil {
 		t.Fatalf("Export returned error: %v", err)
 	}
 
@@ -26,14 +28,20 @@ func TestExportWritesParsedTerraformResourcesToJSONFile(t *testing.T) {
 		t.Fatalf("exported file is not valid resources JSON: %v", err)
 	}
 
-	want := terraformmodel.Document{Resources: []terraformmodel.Resource{{
-		Address:  "aws_vpc.main",
-		Type:     "aws_vpc",
-		Name:     "main",
-		Provider: "aws",
+	fixtureAbsPath, err := filepath.Abs(fixturePath)
+	if err != nil {
+		t.Fatalf("resolve fixture path: %v", err)
+	}
+
+	want := terraformmodel.Document{SourcePath: fixtureAbsPath, Resources: []terraformmodel.Resource{{
+		Address:   "aws_vpc.main",
+		Type:      "aws_vpc",
+		Name:      "main",
+		Provider:  "aws",
+		DependsOn: []string{},
 	}}}
 
-	if len(got.Resources) != len(want.Resources) || got.Resources[0] != want.Resources[0] {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected exported resources: %#v", got.Resources)
 	}
 }

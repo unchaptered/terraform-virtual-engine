@@ -2,8 +2,10 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"time"
 )
 
@@ -13,6 +15,17 @@ func Handler(resourcesPath string, appDir string) http.Handler {
 	mux.HandleFunc("/resources.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		http.ServeFile(w, r, resourcesPath)
+	})
+	mux.HandleFunc("/metadata.json", func(w http.ResponseWriter, r *http.Request) {
+		resourcesAbsPath, err := filepath.Abs(resourcesPath)
+		if err != nil {
+			resourcesAbsPath = filepath.Clean(resourcesPath)
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"resourcesPath":     resourcesAbsPath,
+			"resourcesEndpoint": "/resources.json",
+		})
 	})
 	mux.Handle("/", http.FileServer(http.Dir(appDir)))
 	return mux

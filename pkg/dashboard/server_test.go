@@ -35,6 +35,15 @@ func TestHandlerServesResourcesJSONAndDashboardHTML(t *testing.T) {
 		t.Fatalf("resources body missing VPC: %s", resourcesResp.Body.String())
 	}
 
+	metadataResp := httptest.NewRecorder()
+	handler.ServeHTTP(metadataResp, httptest.NewRequest(http.MethodGet, "/metadata.json", nil))
+	if metadataResp.Code != http.StatusOK {
+		t.Fatalf("metadata status = %d", metadataResp.Code)
+	}
+	if !strings.Contains(metadataResp.Body.String(), "resourcesPath") || !strings.Contains(metadataResp.Body.String(), filepath.Base(resourcesPath)) {
+		t.Fatalf("metadata body missing resources path: %s", metadataResp.Body.String())
+	}
+
 	indexResp := httptest.NewRecorder()
 	handler.ServeHTTP(indexResp, httptest.NewRequest(http.MethodGet, "/", nil))
 	if indexResp.Code != http.StatusOK {

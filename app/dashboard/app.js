@@ -242,7 +242,7 @@ function renderNetwork(network) {
   section.append(subnetWrap);
 
   if (network.resources.length > 0) {
-    section.append(renderResourceShelf('Network-level Resources', network.resources));
+    section.append(renderLooseResources(network.resources));
   }
 
   section._topologyConnections = networkConnections(network);
@@ -257,7 +257,7 @@ function renderSubnet(subnet) {
 
   const resources = document.createElement('div');
   resources.className = 'contained-resources';
-  const visibleResources = subnet.resources.filter(isVisibleSubnetResource).sort(compareResources);
+  const visibleResources = subnet.resources.filter(isVisibleSubnetResource).sort(compareTopologyPlacement);
   if (visibleResources.length === 0) {
     resources.innerHTML = '<p class="empty-note">No workload resources</p>';
   } else {
@@ -316,13 +316,20 @@ function elementForResourceAddress(scope, address) {
 function createConnectionPath(containerRect, sourceRect, targetRect) {
   const sourcePoint = edgePoint(containerRect, sourceRect, targetRect);
   const targetPoint = edgePoint(containerRect, targetRect, sourceRect);
-  const midX = (sourcePoint.x + targetPoint.x) / 2;
+  const midY = elbowY(sourcePoint, targetPoint);
   const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', `M ${sourcePoint.x} ${sourcePoint.y} C ${midX} ${sourcePoint.y}, ${midX} ${targetPoint.y}, ${targetPoint.x} ${targetPoint.y}`);
+  path.setAttribute('d', `M ${sourcePoint.x} ${sourcePoint.y} L ${sourcePoint.x} ${midY} L ${targetPoint.x} ${midY} L ${targetPoint.x} ${targetPoint.y}`);
   path.setAttribute('class', 'topology-link');
   group.append(path, createEndpointCircle(sourcePoint), createEndpointCircle(targetPoint));
   return group;
+}
+
+function elbowY(sourcePoint, targetPoint) {
+  if (Math.abs(sourcePoint.y - targetPoint.y) < 48) {
+    return Math.min(sourcePoint.y, targetPoint.y) - 18;
+  }
+  return (sourcePoint.y + targetPoint.y) / 2;
 }
 
 function createEndpointCircle(point) {
@@ -398,6 +405,13 @@ function renderResourceShelf(title, resources) {
   resources.forEach((resource) => list.append(createTopologyResource(resource)));
   shelf.append(list);
   return shelf;
+}
+
+function renderLooseResources(resources) {
+  const list = document.createElement('div');
+  list.className = 'loose-resources';
+  resources.sort(compareTopologyPlacement).forEach((resource) => list.append(createTopologyResource(resource)));
+  return list;
 }
 
 function createBoundary(className, title, context, subtitle = '') {
@@ -548,6 +562,18 @@ function compareResources(a, b) {
 
 function compareByLabel(a, b) {
   return a.label.localeCompare(b.label);
+}
+
+function compareTopologyPlacement(a, b) {
+  return topologyPlacementRank(a) - topologyPlacementRank(b) || compareResources(a, b);
+}
+
+function topologyPlacementRank(resource) {
+  const type = resource.type || '';
+  if (type.includes('nat_gateway')) return 10;
+  if (type.includes('internet_gateway')) return 20;
+  if (type.includes('eip')) return 30;
+  return 100;
 }
 
 function escapeHtml(value) {
